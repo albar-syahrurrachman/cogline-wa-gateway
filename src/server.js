@@ -6,8 +6,13 @@ const wa = require('./whatsappManager');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3100);
-const API_KEY = process.env.API_KEY || 'cogline-wa-secret-2026';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin-cogline-2026';
+const API_KEY = process.env.API_KEY;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
+if (!API_KEY || !ADMIN_PASSWORD) {
+  console.error('[FATAL] API_KEY dan ADMIN_PASSWORD wajib diisi di file .env');
+  process.exit(1);
+}
 
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
