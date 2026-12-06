@@ -6,7 +6,7 @@ Self-hosted multi-project WhatsApp OTP and notification gateway powered by Node.
   <img src="https://img.shields.io/badge/Node.js-20+-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" />
   <img src="https://img.shields.io/badge/Express-4.x-000000?style=flat-square&logo=express&logoColor=white" alt="Express" />
   <img src="https://img.shields.io/badge/Baileys-6.x-25D366?style=flat-square&logo=whatsapp&logoColor=white" alt="Baileys" />
-  <img src="https://img.shields.io/badge/License-TODO-lightgrey?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
 </p>
 
 ## Key Features
@@ -69,4 +69,4 @@ cogline-wa-gateway/
 
 ## License
 
-**TODO:** Add a `LICENSE` file (e.g., MIT or Proprietary).
+Licensed under the [MIT License](LICENSE).
