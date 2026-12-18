@@ -310,18 +310,47 @@
   </div>
 
   <!-- New Session Modal -->
-  <div id="newSessionModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl">
+  <div id="newSessionModal" onclick="if(event.target===this) closeNewSessionModal()"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm opacity-0 pointer-events-none transition-opacity duration-200">
+    <div id="newSessionCard" class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 transform scale-95 transition-all duration-200">
       <h3 class="text-base font-bold text-slate-900 mb-1">Tambah Sesi WhatsApp Baru</h3>
       <p class="text-xs text-slate-500 mb-4">Opsional jika ingin memisahkan nomor WA per project.</p>
       <form id="newSessionForm" class="space-y-3">
         <input id="newSessionId" type="text" required placeholder="Contoh: trolia / cukon / koperasi"
-          class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200" />
-        <div class="flex gap-2 justify-end">
-          <button type="button" onclick="closeNewSessionModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700">Batal</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700">Buat &amp; Tampilkan QR</button>
+          class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <div class="flex gap-2 justify-end pt-1">
+          <button type="button" onclick="closeNewSessionModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition">Buat &amp; Tampilkan QR</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Smooth Centered Confirm Modal -->
+  <div id="confirmModal" onclick="if(event.target===this) closeConfirmModal(false)"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm opacity-0 pointer-events-none transition-opacity duration-200">
+    <div id="confirmCard" class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 transform scale-95 transition-all duration-200">
+      <div class="flex items-start gap-3.5">
+        <div id="confirmIconWrap" class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <h3 id="confirmTitle" class="text-sm font-bold text-slate-900">Konfirmasi Tindakan</h3>
+          <p id="confirmMessage" class="text-xs text-slate-600 mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 mt-5">
+        <button type="button" onclick="closeConfirmModal(false)"
+          class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+          Batal
+        </button>
+        <button type="button" id="confirmOkBtn" onclick="closeConfirmModal(true)"
+          class="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition">
+          Ya, Lanjutkan
+        </button>
+      </div>
     </div>
   </div>
 
@@ -645,8 +674,56 @@
       `).join('');
     }
 
+    let _confirmResolve = null;
+
+    function openConfirmModal({ title, message, confirmText = 'Ya, Lanjutkan', tone = 'danger' }) {
+      return new Promise((resolve) => {
+        _confirmResolve = resolve;
+        const modal = document.getElementById('confirmModal');
+        const card = document.getElementById('confirmCard');
+        const iconWrap = document.getElementById('confirmIconWrap');
+        const okBtn = document.getElementById('confirmOkBtn');
+
+        document.getElementById('confirmTitle').textContent = title;
+        document.getElementById('confirmMessage').textContent = message;
+        okBtn.textContent = confirmText;
+
+        if (tone === 'warning') {
+          iconWrap.className = 'w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0';
+          okBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white transition';
+        } else {
+          iconWrap.className = 'w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0';
+          okBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition';
+        }
+
+        modal.classList.remove('pointer-events-none', 'opacity-0');
+        modal.classList.add('opacity-100');
+        card.classList.remove('scale-95');
+        card.classList.add('scale-100');
+      });
+    }
+
+    function closeConfirmModal(accepted) {
+      const modal = document.getElementById('confirmModal');
+      const card = document.getElementById('confirmCard');
+      modal.classList.add('pointer-events-none', 'opacity-0');
+      modal.classList.remove('opacity-100');
+      card.classList.add('scale-95');
+      card.classList.remove('scale-100');
+      if (_confirmResolve) {
+        const fn = _confirmResolve;
+        _confirmResolve = null;
+        fn(Boolean(accepted));
+      }
+    }
+
     async function clearAllLogs() {
-      if (!confirm('Hapus seluruh riwayat log pengiriman?')) return;
+      const ok = await openConfirmModal({
+        title: 'Bersihkan Riwayat Log?',
+        message: 'Seluruh riwayat pengiriman pesan akan dihapus permanen dari dashboard.',
+        confirmText: 'Ya, Bersihkan',
+      });
+      if (!ok) return;
       const res = await fetch('/api/logs', { method: 'DELETE', headers: authHeaders() });
       if (res.ok) {
         showToast('Riwayat log dibersihkan');
@@ -687,14 +764,25 @@
     }
 
     async function logoutSession(id) {
-      if (!confirm(`Putuskan sesi '${id}' untuk ganti nomor WhatsApp baru?`)) return;
+      const ok = await openConfirmModal({
+        title: `Reset Sesi '${id}'?`,
+        message: 'Koneksi WhatsApp saat ini akan diputuskan agar Anda bisa menautkan nomor baru.',
+        confirmText: 'Ya, Reset Sesi',
+        tone: 'warning',
+      });
+      if (!ok) return;
       await fetch(`/api/sessions/${encodeURIComponent(id)}/logout`, { method: 'POST', headers: authHeaders() });
       showToast(`Sesi '${id}' direset`);
       refreshDashboard();
     }
 
     async function deleteSession(id) {
-      if (!confirm(`Hapus permanen sesi '${id}'?`)) return;
+      const ok = await openConfirmModal({
+        title: `Hapus Sesi '${id}'?`,
+        message: 'Sesi WhatsApp ini beserta kredensialnya akan dihapus permanen.',
+        confirmText: 'Ya, Hapus',
+      });
+      if (!ok) return;
       await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
       showToast(`Sesi '${id}' dihapus`);
       refreshDashboard();
@@ -717,7 +805,12 @@
     });
 
     async function deleteProject(id) {
-      if (!confirm('Hapus API Key project ini? Project terkait tidak akan bisa mengirim pesan menggunakan token tersebut.')) return;
+      const ok = await openConfirmModal({
+        title: 'Hapus API Key Project?',
+        message: 'Project terkait tidak akan lagi bisa mengirim pesan menggunakan token tersebut.',
+        confirmText: 'Ya, Hapus Key',
+      });
+      if (!ok) return;
       await fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
       showToast('API Key project dihapus');
       refreshDashboard();
@@ -782,8 +875,30 @@
       }
     });
 
-    function openNewSessionModal() { document.getElementById('newSessionModal').classList.remove('hidden'); }
-    function closeNewSessionModal() { document.getElementById('newSessionModal').classList.add('hidden'); }
+    function openNewSessionModal() {
+      const modal = document.getElementById('newSessionModal');
+      const card = document.getElementById('newSessionCard');
+      modal.classList.remove('pointer-events-none', 'opacity-0');
+      modal.classList.add('opacity-100');
+      card.classList.remove('scale-95');
+      card.classList.add('scale-100');
+      setTimeout(() => document.getElementById('newSessionId').focus(), 120);
+    }
+    function closeNewSessionModal() {
+      const modal = document.getElementById('newSessionModal');
+      const card = document.getElementById('newSessionCard');
+      modal.classList.add('pointer-events-none', 'opacity-0');
+      modal.classList.remove('opacity-100');
+      card.classList.add('scale-95');
+      card.classList.remove('scale-100');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeConfirmModal(false);
+        closeNewSessionModal();
+      }
+    });
 
     document.getElementById('newSessionForm').addEventListener('submit', async (e) => {
       e.preventDefault();
