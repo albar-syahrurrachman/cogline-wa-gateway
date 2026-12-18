@@ -178,6 +178,19 @@ app.get('/api/logs', requireAuth, (req, res) => {
   res.json({ success: true, data: wa.getLogs({ project, status }) });
 });
 
+app.get('/api/logs/export', requireAdmin, (req, res) => {
+  const { project, status } = req.query || {};
+  const csv = wa.exportLogsCsv({ project, status });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="cogline-wa-logs.csv"');
+  res.send(csv);
+});
+
+app.delete('/api/logs', requireAdmin, (req, res) => {
+  wa.clearLogs();
+  res.json({ success: true, message: 'Semua riwayat log berhasil dibersihkan.' });
+});
+
 // Validate whether a phone number is registered on WhatsApp (Fonnte-compatible)
 app.post('/api/validate', requireAuth, async (req, res) => {
   try {

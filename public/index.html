@@ -189,9 +189,17 @@
             <h2 class="text-lg font-bold text-slate-900">Riwayat &amp; Log Pengiriman</h2>
             <p class="text-xs text-slate-500">Pantau status pesan terkirim dan gagal dari seluruh project.</p>
           </div>
-          <button onclick="refreshDashboard()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">
-            Refresh Log
-          </button>
+          <div class="flex items-center gap-2">
+            <button onclick="exportLogsCsv()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
+              Export CSV
+            </button>
+            <button onclick="clearAllLogs()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100">
+              Bersihkan Log
+            </button>
+            <button onclick="refreshDashboard()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">
+              Refresh Log
+            </button>
+          </div>
         </div>
 
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
@@ -635,6 +643,32 @@
           </div>
         </div>
       `).join('');
+    }
+
+    async function clearAllLogs() {
+      if (!confirm('Hapus seluruh riwayat log pengiriman?')) return;
+      const res = await fetch('/api/logs', { method: 'DELETE', headers: authHeaders() });
+      if (res.ok) {
+        showToast('Riwayat log dibersihkan');
+        refreshDashboard();
+      }
+    }
+
+    async function exportLogsCsv() {
+      const proj = document.getElementById('logFilterProject').value;
+      const stat = document.getElementById('logFilterStatus').value;
+      const res = await fetch(`/api/logs/export?project=${encodeURIComponent(proj)}&status=${encodeURIComponent(stat)}`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) return showToast('Gagal mengunduh CSV log.', 'error');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cogline-wa-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV log berhasil diunduh');
     }
 
     async function requestPairing(id) {

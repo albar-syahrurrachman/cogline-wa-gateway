@@ -15,6 +15,11 @@ const SESSIONS_FILE = path.join(DATA_ROOT, 'sessions.json');
 const LOGS_FILE = path.join(DATA_ROOT, 'logs.json');
 const SEND_DELAY_MS = Math.max(400, Number(process.env.SEND_DELAY_MS || 1200));
 const DEFAULT_SESSION = (process.env.DEFAULT_SESSION || 'main').trim() || 'main';
+const RATE_LIMIT_MAX = Math.max(1, Number(process.env.RATE_LIMIT_MAX || 5));
+const RATE_LIMIT_WINDOW_MS = Math.max(10, Number(process.env.RATE_LIMIT_WINDOW_SEC || 60)) * 1000;
+const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+const TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || '').trim();
+const ALERT_WEBHOOK_URL = (process.env.ALERT_WEBHOOK_URL || '').trim();
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
@@ -96,6 +101,50 @@ class WhatsAppManager {
     ensureDirs();
     this.sessions = new Map();
     this.logs = this._readLogs();
+    this.rateMap = new Map();
+  }
+
+  _checkRateLimit(normalizedPhone) {
+    const now = Date.now();
+    const history = (this.rateMap.get(normalizedPhone) || []).filter(
+      (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
+    );
+    if (history.length >= RATE_LIMIT_MAX) {
+      throw new Error(
+        `Terlalu banyak permintaan ke +${normalizedPhone}. Maksimal ${RATE_LIMIT_MAX} pesan per ${Math.round(RATE_LIMIT_WINDOW_MS / 1000)} detik.`,
+      );
+    }
+    history.push(now);
+    this.rateMap.set(normalizedPhone, history);
+  }
+
+  async _sendAlert(title, detail) {
+    const text = `⚠️ *[Cogline WA Gateway] ${title}*\n${detail}\nWaktu: ${new Date().toLocaleString('id-ID')}`;
+
+    if (TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID) {
+      fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: TELEGRAM_CHAT_ID,
+          text,
+          parse_mode: 'Markdown',
+        }),
+      }).catch(() => {});
+    }
+
+    if (ALERT_WEBHOOK_URL) {
+      fetch(ALERT_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'wa_session_alert',
+          title,
+          detail,
+          timestamp: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+    }
   }
 
   _readSavedSessionIds() {
@@ -244,6 +293,10 @@ class WhatsAppManager {
           sessionState.status = 'logged_out';
           sessionState.phoneNumber = null;
           sessionState.pushName = null;
+          this._sendAlert(
+            `Sesi '${cleanId}' Terputus (Logged Out)`,
+            'Perangkat WhatsApp keluar. Segera scan QR / tautkan ulang nomor di dashboard.',
+          );
           try {
             fs.rmSync(authDir, { recursive: true, force: true });
           } catch (_) {}
@@ -254,6 +307,12 @@ class WhatsAppManager {
           sessionState.status = 'disconnected';
           sessionState.lastError = lastDisconnect?.error?.message || 'Koneksi terputus, menyambung ulang...';
           sessionState.reconnectAttempts += 1;
+          if (sessionState.reconnectAttempts === 3) {
+            this._sendAlert(
+              `Sesi '${cleanId}' Mengalami Gangguan`,
+              `Gagal terhubung ulang (${sessionState.reconnectAttempts}x): ${sessionState.lastError}`,
+            );
+          }
           const backoffMs = Math.min(30000, 2000 * sessionState.reconnectAttempts);
           sessionState.reconnectTimer = setTimeout(() => {
             this.startSession(cleanId).catch(() => {});
@@ -393,6 +452,25 @@ class WhatsAppManager {
     });
   }
 
+  clearLogs() {
+    this.logs = [];
+    try {
+      fs.writeFileSync(LOGS_FILE, JSON.stringify([], null, 2));
+    } catch (_) {}
+  }
+
+  exportLogsCsv({ project, status } = {}) {
+    const rows = this.getLogs({ project, status });
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['Waktu', 'Project', 'Sesi', 'Target', 'Tipe', 'Status', 'MessageId', 'Pesan/Error'].map(esc).join(',');
+    const lines = rows.map((l) =>
+      [l.timestamp, l.project, l.sessionId, l.target, l.type || 'text', l.status, l.messageId || '', l.error || l.preview || '']
+        .map(esc)
+        .join(','),
+    );
+    return [header, ...lines].join('\n');
+  }
+
   getStats() {
     const todayPrefix = new Date().toISOString().slice(0, 10);
     let sentTotal = 0;
@@ -449,9 +527,20 @@ class WhatsAppManager {
     };
   }
 
-  async sendMessage({ sessionId, target, message, project = 'General', mediaUrl, filename, mimetype }) {
-    const chosenId = String(sessionId || DEFAULT_SESSION).trim() || DEFAULT_SESSION;
-    const session = this.sessions.get(chosenId);
+  async sendMessage({ sessionId, target, message, project = 'General', mediaUrl, filename, mimetype, allowFailover = true }) {
+    let chosenId = String(sessionId || DEFAULT_SESSION).trim() || DEFAULT_SESSION;
+    let session = this.sessions.get(chosenId);
+
+    // Auto-failover ke sesi lain yang aktif jika sesi utama sedang terputus
+    if ((!session || session.status !== 'connected' || !session.socket) && allowFailover) {
+      for (const [altId, altSession] of this.sessions.entries()) {
+        if (altSession.status === 'connected' && altSession.socket) {
+          chosenId = altId;
+          session = altSession;
+          break;
+        }
+      }
+    }
 
     if (!session) {
       throw new Error(`Sesi WhatsApp '${chosenId}' tidak ditemukan.`);
@@ -467,6 +556,7 @@ class WhatsAppManager {
     }
 
     const { normalizedPhone, jid } = normalizePhoneToJid(target);
+    this._checkRateLimit(normalizedPhone);
     const contentPayload = cleanMedia
       ? buildMediaPayload(cleanMedia, cleanMessage, filename, mimetype)
       : { text: cleanMessage };
