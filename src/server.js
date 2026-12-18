@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const wa = require('./whatsappManager');
+const projects = require('./projectStore');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3100);
@@ -19,18 +20,28 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-// Auth middleware for API routes (supports X-API-Key, Authorization Bearer, or X-Admin-Password)
-function requireAuth(req, res, next) {
+function extractToken(req) {
   const headerApiKey = req.headers['x-api-key'];
   const authHeader = req.headers['authorization'] || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim();
   const adminPass = req.headers['x-admin-password'];
+  return { headerApiKey, bearerToken, adminPass };
+}
 
-  if (
-    (headerApiKey && headerApiKey === API_KEY) ||
-    (bearerToken && (bearerToken === API_KEY || bearerToken === ADMIN_PASSWORD)) ||
-    (adminPass && adminPass === ADMIN_PASSWORD)
-  ) {
+// Auth middleware for API routes (supports Master API Key, Admin Password, or per-project token)
+function requireAuth(req, res, next) {
+  const { headerApiKey, bearerToken, adminPass } = extractToken(req);
+  const candidate = headerApiKey || bearerToken || adminPass;
+
+  if (candidate && (candidate === API_KEY || candidate === ADMIN_PASSWORD)) {
+    req.isAdmin = true;
+    return next();
+  }
+
+  const proj = projects.findByToken(headerApiKey || bearerToken);
+  if (proj) {
+    req.isAdmin = false;
+    req.authProject = proj.name;
     return next();
   }
 
@@ -38,6 +49,21 @@ function requireAuth(req, res, next) {
     status: false,
     success: false,
     message: 'Unauthorized: API Key atau Password Admin tidak valid.',
+  });
+}
+
+function requireAdmin(req, res, next) {
+  const { headerApiKey, bearerToken, adminPass } = extractToken(req);
+  const candidate = headerApiKey || bearerToken || adminPass;
+
+  if (candidate && (candidate === API_KEY || candidate === ADMIN_PASSWORD)) {
+    return next();
+  }
+
+  return res.status(403).json({
+    status: false,
+    success: false,
+    message: 'Forbidden: Hanya Admin / Master API Key yang dapat mengakses fitur ini.',
   });
 }
 
@@ -73,7 +99,7 @@ app.get('/api/sessions', requireAuth, (req, res) => {
 });
 
 // Create / start a new WA session
-app.post('/api/sessions', requireAuth, async (req, res) => {
+app.post('/api/sessions', requireAdmin, async (req, res) => {
   try {
     const { id } = req.body || {};
     const session = await wa.startSession(id);
@@ -83,13 +109,24 @@ app.post('/api/sessions', requireAuth, async (req, res) => {
   }
 });
 
+// Request 8-digit pairing code for a session
+app.post('/api/sessions/:id/pairing-code', requireAdmin, async (req, res) => {
+  try {
+    const { phone } = req.body || {};
+    const data = await wa.requestPairingCode(req.params.id, phone);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 // Logout & reset session to scan a new WA number
-app.post('/api/sessions/:id/logout', requireAuth, async (req, res) => {
+app.post('/api/sessions/:id/logout', requireAdmin, async (req, res) => {
   try {
     const session = await wa.logoutAndResetSession(req.params.id);
     res.json({
       success: true,
-      message: 'Sesi diputuskan. Silakan scan QR Code dengan nomor WhatsApp baru.',
+      message: 'Sesi diputuskan. Silakan scan QR Code atau gunakan Pairing Code untuk nomor baru.',
       data: session,
     });
   } catch (err) {
@@ -98,7 +135,7 @@ app.post('/api/sessions/:id/logout', requireAuth, async (req, res) => {
 });
 
 // Delete a custom session
-app.delete('/api/sessions/:id', requireAuth, async (req, res) => {
+app.delete('/api/sessions/:id', requireAdmin, async (req, res) => {
   try {
     await wa.deleteSession(req.params.id);
     res.json({ success: true, message: 'Sesi berhasil dihapus.' });
@@ -107,26 +144,81 @@ app.delete('/api/sessions/:id', requireAuth, async (req, res) => {
   }
 });
 
-// Logs
-app.get('/api/logs', requireAuth, (req, res) => {
-  res.json({ success: true, data: wa.getLogs() });
+// Project API Keys management
+app.get('/api/projects', requireAdmin, (req, res) => {
+  res.json({ success: true, data: projects.list() });
 });
 
-// Send Message / OTP (compatible with both standard JSON and Fonnte-style target/message fields)
+app.post('/api/projects', requireAdmin, (req, res) => {
+  try {
+    const { name } = req.body || {};
+    const created = projects.create(name);
+    res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/projects/:id', requireAdmin, (req, res) => {
+  try {
+    projects.remove(req.params.id);
+    res.json({ success: true, message: 'API Key project dihapus.' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Stats & Logs
+app.get('/api/stats', requireAuth, (req, res) => {
+  res.json({ success: true, data: wa.getStats() });
+});
+
+app.get('/api/logs', requireAuth, (req, res) => {
+  const { project, status } = req.query || {};
+  res.json({ success: true, data: wa.getLogs({ project, status }) });
+});
+
+// Validate whether a phone number is registered on WhatsApp (Fonnte-compatible)
+app.post('/api/validate', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const target = body.target || body.phone || body.number;
+    const sessionId = body.session || body.session_id || req.headers['x-wa-session'];
+    const result = await wa.validateNumber(sessionId, target);
+    res.json({ status: true, success: true, ...result });
+  } catch (err) {
+    res.status(422).json({ status: false, success: false, message: err.message });
+  }
+});
+
+// Send Message / OTP / Media (supports single target or comma-separated bulk targets)
 async function handleSend(req, res) {
   try {
     const body = req.body || {};
     const target = body.target || body.phone || body.to || body.number;
     const message = body.message || body.text || body.otp_message;
+    const mediaUrl = body.url || body.file || body.mediaUrl;
+    const filename = body.filename || body.fileName;
+    const mimetype = body.mimetype;
     const sessionId = body.session || body.session_id || req.headers['x-wa-session'];
-    const project = body.project || req.headers['x-project-name'] || 'General';
+    const project = req.authProject || body.project || req.headers['x-project-name'] || 'General';
 
-    const result = await wa.sendMessage({ sessionId, target, message, project });
+    const result = await wa.sendBulk({
+      sessionId,
+      targets: target,
+      message,
+      project,
+      mediaUrl,
+      filename,
+      mimetype,
+    });
 
     return res.json({
       status: true,
       success: true,
-      detail: 'Pesan berhasil dikirim via Cogline WA Gateway.',
+      detail: result.bulk
+        ? `Bulk selesai: ${result.sent} terkirim, ${result.failed} gagal.`
+        : 'Pesan berhasil dikirim via Cogline WA Gateway.',
       ...result,
     });
   } catch (err) {
