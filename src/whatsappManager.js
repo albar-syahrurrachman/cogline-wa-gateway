@@ -172,6 +172,7 @@ class WhatsAppManager {
       queue: Promise.resolve(),
       reconnectAttempts: 0,
       reconnectTimer: null,
+      isDeleted: false,
     };
 
     if (sessionState.reconnectTimer) {
@@ -179,6 +180,7 @@ class WhatsAppManager {
       sessionState.reconnectTimer = null;
     }
 
+    sessionState.isDeleted = false;
     sessionState.status = 'connecting';
     sessionState.lastError = null;
     sessionState.pairingCode = null;
@@ -206,6 +208,7 @@ class WhatsAppManager {
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', async (update) => {
+      if (sessionState.isDeleted) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -331,16 +334,26 @@ class WhatsAppManager {
     const s = this.sessions.get(sessionId);
     if (!s) throw new Error(`Sesi '${sessionId}' tidak ditemukan.`);
 
-    if (s.reconnectTimer) clearTimeout(s.reconnectTimer);
-    try {
-      if (s.socket) {
-        await s.socket.logout().catch(() => {});
-        s.socket.end?.();
-      }
-    } catch (_) {}
+    s.isDeleted = true;
+    if (s.reconnectTimer) {
+      clearTimeout(s.reconnectTimer);
+      s.reconnectTimer = null;
+    }
 
     this.sessions.delete(sessionId);
     this._persistSessionIds();
+
+    try {
+      if (s.socket) {
+        s.socket.ev?.removeAllListeners?.('connection.update');
+        s.socket.ev?.removeAllListeners?.('creds.update');
+        await Promise.race([
+          s.socket.logout().catch(() => {}),
+          sleep(1500),
+        ]);
+        s.socket.end?.();
+      }
+    } catch (_) {}
 
     const authDir = path.join(AUTH_ROOT, sessionId);
     try {
